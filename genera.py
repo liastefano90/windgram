@@ -1,0 +1,166 @@
+"""Dallo screenshot 1920x1080 di Meteo-Parapente al PNG 600x800 per il Kindle 4."""
+import colorsys
+import statistics
+import sys
+
+from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
+
+# ---- impostazioni ----
+HOURS = range(9, 19)          # 9h ... 18h
+FIRST_COL_X, COL_W = 50, 48   # colonna delle 6h parte a x=50, larghezza 48
+FIRST_HOUR = 6
+FRACTION = 2 / 3              # parte bassa del grafico da mostrare
+GROUND_STRIP = 34             # px di grigio sotto il suolo (qui stanno le raffiche)
+LABEL_STRIP = (22, 70)        # righe pioggia+ore, relative allo zero dell'asse
+RAIN_ROW = 37                 # riga della pioggia, relativa allo zero
+AXIS_W = 50                   # larghezza striscia asse sul Kindle
+TOP_MARGIN = 40               # fascia libera per la barra di stato
+KW, KH = 600, 800
+
+
+def measure_axis(g):
+    """Ritorna (y_zero, px_per_metro) dalle etichette nere dell'asse (x 5..48)."""
+    rows = [any(g.getpixel((x, y)) < 150 for x in range(5, 48)) for y in range(100, 1010)]
+    groups, s = [], None
+    for i, v in enumerate(rows + [False]):
+        y = 100 + i
+        if v and s is None:
+            s = y
+        if not v and s is not None:
+            groups.append((s + y - 1) / 2)
+            s = None
+    if len(groups) < 5:
+        raise RuntimeError(f"asse non riconosciuto: etichette trovate {groups}")
+    steps = [b - a for a, b in zip(groups, groups[1:])]
+    if max(steps) - min(steps) > 3:
+        raise RuntimeError(f"passo dell'asse irregolare: {steps}")
+    return groups[-1], statistics.mean(steps) / 500.0   # ultima etichetta = 0 m
+
+
+def measure_ground(im, y_zero, columns):
+    """y dove inizia il grigio del suolo (colore uniforme sopra lo zero)."""
+    starts = []
+    for c in columns:
+        x = FIRST_COL_X + COL_W * (c - FIRST_HOUR) + 4
+        ref = im.getpixel((x, int(y_zero) - 8))
+        y = int(y_zero) - 8
+        while y > 300 and im.getpixel((x, y)) == ref:
+            y -= 1
+        starts.append(y + 1)
+    return statistics.median(starts)
+
+
+def is_thermal(px):
+    r, g, b = px
+    h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+    return 25 <= h * 360 <= 70 and s > 0.2 and v > 0.45
+
+
+def thermal_top(im, col, ground_y, plot_top):
+    best = None
+    for off in (4, COL_W - 4):            # bordi della colonna: niente frecce
+        x = FIRST_COL_X + COL_W * (col - FIRST_HOUR) + off
+        y, gap, top = int(ground_y) - 1, 0, None
+        while y > plot_top:
+            if is_thermal(im.getpixel((x, y))):
+                top, gap = y, 0
+            else:
+                gap += 1
+                if gap > 4 and top is not None:
+                    break
+                if gap > 14 and top is None:
+                    break
+            y -= 1
+        if top is not None and (best is None or top < best):
+            best = top
+    return best
+
+
+def font(size):
+    for p in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+              "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf"):
+        try:
+            return ImageFont.truetype(p, size)
+        except Exception:
+            pass
+    return ImageFont.load_default()
+
+
+def build(src_path, out_path):
+    im = Image.open(src_path).convert("RGB")
+    g = ImageOps.grayscale(im)
+
+    y0, ppm = measure_axis(g)
+    plot_top = y0 - 4000 * ppm
+    ground_y = measure_ground(im, y0, HOURS)
+    top_y = y0 - (y0 - plot_top) * FRACTION
+    seg1_bottom = ground_y + GROUND_STRIP
+    lab_top, lab_bot = y0 + LABEL_STRIP[0], y0 + LABEL_STRIP[1]
+
+    tops = [thermal_top(im, c, ground_y, plot_top) for c in HOURS]
+    alts = [None if t is None else round((y0 - t) / ppm / 10) * 10 for t in tops]
+    print(f"zero asse y={y0:.1f}  px/m={ppm:.4f}  suolo y={ground_y:.0f} "
+          f"(~{(y0 - ground_y) / ppm:.0f} m)  taglio y={top_y:.0f} (~{(y0 - top_y) / ppm:.0f} m)")
+    print("ore  ", list(HOURS))
+    print("quota", alts)
+
+    x0 = FIRST_COL_X + COL_W * (HOURS[0] - FIRST_HOUR)
+    x1 = x0 + COL_W * len(HOURS)
+    seg1 = im.crop((x0, round(top_y), x1, round(seg1_bottom)))
+    seg2 = im.crop((x0, round(lab_top), x1, round(lab_bot)))
+    stacked = Image.new("RGB", (seg1.width, seg1.height + seg2.height), "white")
+    stacked.paste(seg1, (0, 0))
+    stacked.paste(seg2, (0, seg1.height))
+
+    gray = ImageOps.grayscale(stacked)
+    scale = (KW - AXIS_W) / gray.width
+    gray = gray.resize((round(gray.width * scale), round(gray.height * scale)), Image.LANCZOS)
+    gray = ImageOps.autocontrast(gray, cutoff=1)
+    gray = ImageEnhance.Contrast(gray).enhance(1.6)
+
+    canvas = Image.new("L", (KW, KH), 255)
+    canvas.paste(gray, (AXIS_W, TOP_MARGIN))
+    d = ImageDraw.Draw(canvas)
+
+    def cy(y_src):   # y sorgente (dentro seg1) -> y canvas
+        return TOP_MARGIN + (y_src - round(top_y)) * scale
+
+    # asse quote
+    seg1_h = seg1.height * scale
+    d.line([(AXIS_W - 1, TOP_MARGIN), (AXIS_W - 1, TOP_MARGIN + round(seg1_h))], fill=0, width=2)
+    alt = 500
+    while True:
+        ys = y0 - alt * ppm
+        if ys < top_y + 8:
+            break
+        if ys < ground_y + GROUND_STRIP - 4:
+            c = round(cy(ys))
+            d.text((AXIS_W - 9, c), str(alt), fill=0, font=font(15), anchor="rm")
+            d.line([(AXIS_W - 7, c), (AXIS_W - 1, c)], fill=0, width=2)
+        alt += 500
+    rain_y = TOP_MARGIN + seg1_h + (RAIN_ROW - LABEL_STRIP[0]) * scale
+    d.text((AXIS_W // 2, round(rain_y)), "mm", fill=0, font=font(14), anchor="mm")
+
+    # riga e valori della cima delle termiche
+    cw = COL_W * scale
+    for i, t in enumerate(tops):
+        xa = round(AXIS_W + i * cw) + 3
+        xb = round(AXIS_W + (i + 1) * cw) - 3
+        if t is not None:
+            y = round(cy(t))
+            d.line([(xa, y), (xb, y)], fill=255, width=7)
+            d.line([(xa, y), (xb, y)], fill=0, width=4)
+    row_y = TOP_MARGIN + round(seg1_h) + round(seg2.height * scale) + 22
+    d.text((AXIS_W // 2, row_y), "max", fill=0, font=font(14), anchor="mm")
+    for i, a in enumerate(alts):
+        label = "-" if a is None else str(a)
+        size = 19 if len(label) <= 3 else 16      # 4 cifre: carattere piu' piccolo
+        d.text((round(AXIS_W + i * cw + cw / 2), row_y), label, fill=0, font=font(size), anchor="mm")
+
+    canvas.save(out_path)
+    print("salvato", out_path, canvas.size, "| ingrandimento", round(scale, 3))
+    return alts
+
+
+if __name__ == "__main__":
+    build(sys.argv[1], sys.argv[2])
