@@ -14,7 +14,10 @@ GROUND_STRIP = 34             # px di grigio sotto il suolo (qui stanno le raffi
 LABEL_STRIP = (22, 70)        # righe pioggia+ore, relative allo zero dell'asse
 RAIN_ROW = 37                 # riga della pioggia, relativa allo zero
 AXIS_W = 50                   # larghezza striscia asse sul Kindle
-TOP_MARGIN = 40               # fascia libera per la barra di stato
+TOP_MARGIN = 32               # fascia libera per la barra di stato (misurata: arriva a 30 px)
+LABEL_H = 0                   # il grafico parte subito sotto la barra di stato
+LABEL_BOX_H = 28              # altezza del riquadro bianco dell'etichetta
+PLACE = "Monte Orsa"
 KW, KH = 600, 800
 
 
@@ -86,7 +89,15 @@ def font(size):
     return ImageFont.load_default()
 
 
-def build(src_path, out_path):
+def day_text(raw):
+    """'sab 28º' -> 'Sab 28'"""
+    if not raw:
+        return ""
+    raw = raw.strip().replace("º", "").replace("°", "")
+    return raw[:1].upper() + raw[1:]
+
+
+def build(src_path, out_path, day=""):
     im = Image.open(src_path).convert("RGB")
     g = ImageOps.grayscale(im)
 
@@ -119,15 +130,15 @@ def build(src_path, out_path):
     gray = ImageEnhance.Contrast(gray).enhance(1.6)
 
     canvas = Image.new("L", (KW, KH), 255)
-    canvas.paste(gray, (AXIS_W, TOP_MARGIN))
+    canvas.paste(gray, (AXIS_W, TOP_MARGIN + LABEL_H))
     d = ImageDraw.Draw(canvas)
 
     def cy(y_src):   # y sorgente (dentro seg1) -> y canvas
-        return TOP_MARGIN + (y_src - round(top_y)) * scale
+        return TOP_MARGIN + LABEL_H + (y_src - round(top_y)) * scale
 
     # asse quote
     seg1_h = seg1.height * scale
-    d.line([(AXIS_W - 1, TOP_MARGIN), (AXIS_W - 1, TOP_MARGIN + round(seg1_h))], fill=0, width=2)
+    d.line([(AXIS_W - 1, TOP_MARGIN + LABEL_H), (AXIS_W - 1, TOP_MARGIN + LABEL_H + round(seg1_h))], fill=0, width=2)
     alt = 500
     while True:
         ys = y0 - alt * ppm
@@ -138,7 +149,7 @@ def build(src_path, out_path):
             d.text((AXIS_W - 9, c), str(alt), fill=0, font=font(15), anchor="rm")
             d.line([(AXIS_W - 7, c), (AXIS_W - 1, c)], fill=0, width=2)
         alt += 500
-    rain_y = TOP_MARGIN + seg1_h + (RAIN_ROW - LABEL_STRIP[0]) * scale
+    rain_y = TOP_MARGIN + LABEL_H + seg1_h + (RAIN_ROW - LABEL_STRIP[0]) * scale
     d.text((AXIS_W // 2, round(rain_y)), "mm", fill=0, font=font(14), anchor="mm")
 
     # riga e valori della cima delle termiche
@@ -150,12 +161,20 @@ def build(src_path, out_path):
             y = round(cy(t))
             d.line([(xa, y), (xb, y)], fill=255, width=7)
             d.line([(xa, y), (xb, y)], fill=0, width=4)
-    row_y = TOP_MARGIN + round(seg1_h) + round(seg2.height * scale) + 22
+    row_y = TOP_MARGIN + LABEL_H + round(seg1_h) + round(seg2.height * scale) + 22
     d.text((AXIS_W // 2, row_y), "max", fill=0, font=font(14), anchor="mm")
     for i, a in enumerate(alts):
         label = "-" if a is None else str(a)
         size = 19 if len(label) <= 3 else 16      # 4 cifre: carattere piu' piccolo
         d.text((round(AXIS_W + i * cw + cw / 2), row_y), label, fill=0, font=font(size), anchor="mm")
+
+    # etichetta in alto a destra, su fondo bianco, sotto la fascia della barra di stato
+    text = PLACE + (", " + day_text(day) if day_text(day) else "")
+    lf = font(22)
+    cy_label = TOP_MARGIN + LABEL_BOX_H // 2
+    l, t, r, b = d.textbbox((KW - 8, cy_label), text, font=lf, anchor="rm")
+    d.rectangle([l - 6, TOP_MARGIN, KW, TOP_MARGIN + LABEL_BOX_H - 1], fill=255)   # solo quanto serve al testo
+    d.text((KW - 8, cy_label), text, fill=0, font=lf, anchor="rm")
 
     canvas.save(out_path)
     print("salvato", out_path, canvas.size, "| ingrandimento", round(scale, 3))
@@ -163,4 +182,4 @@ def build(src_path, out_path):
 
 
 if __name__ == "__main__":
-    build(sys.argv[1], sys.argv[2])
+    build(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "")
