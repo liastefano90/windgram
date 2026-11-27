@@ -1,0 +1,48 @@
+name: aggiorna-windgram
+
+on:
+  schedule:
+    # ogni ora, dalle 04:07 alle 19:07 UTC (circa 05-21 in Italia, a seconda di ora legale/solare)
+    - cron: "7 4-19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aggiorna-windgram
+  cancel-in-progress: false
+
+jobs:
+  aggiorna:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Installa Playwright e Chromium
+        run: |
+          pip install playwright==1.49.1 pillow==11.0.0
+          python -m playwright install --with-deps chromium
+
+      - name: Cattura la pagina
+        run: python cattura.py
+
+      - name: Genera l'immagine per il Kindle
+        run: python genera.py full.png windgram.png
+
+      - name: Pubblica sul ramo data
+        run: |
+          mkdir pub
+          cp windgram.png pub/
+          cd pub
+          git init -q -b data
+          git config user.name "windgram-bot"
+          git config user.email "windgram-bot@users.noreply.github.com"
+          git add windgram.png
+          git commit -q -m "windgram $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
