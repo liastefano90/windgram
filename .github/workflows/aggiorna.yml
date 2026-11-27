@@ -32,17 +32,27 @@ jobs:
       - name: Cattura la pagina
         run: python cattura.py
 
-      - name: Genera l'immagine per il Kindle
-        run: python genera.py full.png windgram.png
+      - name: Genera le immagini per il Kindle (una per giorno)
+        run: |
+          N=$(cat days.txt)
+          echo "giorni catturati: $N"
+          test "$N" -ge 1
+          i=0
+          while [ "$i" -lt "$N" ]; do
+            python genera.py "full_$i.png" "windgram_$i.png" "$(cat label_$i.txt)"
+            i=$((i+1))
+          done
 
       - name: Pubblica sul ramo data
         run: |
           mkdir pub
-          cp windgram.png pub/
+          cp windgram_*.png pub/
+          cp windgram_0.png pub/windgram.png
+          cp days.txt pub/days.txt
           cd pub
           git init -q -b data
           git config user.name "windgram-bot"
           git config user.email "windgram-bot@users.noreply.github.com"
-          git add windgram.png
+          git add .
           git commit -q -m "windgram $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
