@@ -1,3 +1,11 @@
+name: sopralluogo
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
 jobs:
   capture:
     runs-on: ubuntu-24.04
