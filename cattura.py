@@ -1,7 +1,21 @@
-"""Apre il punto su Meteo-Parapente e salva lo screenshot 1920x1080 in full.png."""
+"""Apre il punto su Meteo-Parapente e salva uno screenshot 1920x1080 per ogni giorno disponibile.
+
+Produce: full_0.png ... full_N.png (giorno 0 = oggi), label_0.txt ... (es. 'sab 28º') e days.txt (quanti giorni).
+"""
+import re
+
 from playwright.sync_api import sync_playwright
 
 URL = "https://meteo-parapente.com/v5/#/45.887,8.9134,14"
+MAX_DAYS = 5                  # il sito ne offre 5 (oggi + 4); se ne cambia il numero basta alzare questo
+NEXT_DAY = (1601, 1051)       # doppia freccia 'giorno successivo' (viewport 1920x1080)
+LABEL_RE = re.compile(r"\b([a-zà]{3} \d{1,2}º) - \d{1,2}:\d{2}")
+
+
+def read_label(page):
+    m = LABEL_RE.search(page.inner_text("body"))
+    return m.group(1) if m else ""
+
 
 with sync_playwright() as p:
     browser = p.chromium.launch(
@@ -17,7 +31,24 @@ with sync_playwright() as p:
     # il windgram e' pronto quando compare la riga delle raffiche al suolo
     page.wait_for_selector("text=Raffiche al suolo", timeout=60000)
     page.wait_for_timeout(6000)
-    page.screenshot(path="full.png")
+
+    labels = []
+    for n in range(MAX_DAYS):
+        label = read_label(page)
+        if n > 0 and label == labels[-1]:
+            print(f"giorno {n}: l'etichetta non cambia ({label}), mi fermo")
+            break
+        page.screenshot(path=f"full_{n}.png")
+        with open(f"label_{n}.txt", "w") as f:
+            f.write(label)
+        labels.append(label)
+        print(f"giorno {n}: {label}")
+        if n < MAX_DAYS - 1:
+            page.mouse.click(*NEXT_DAY)
+            page.wait_for_timeout(7000)
+
     browser.close()
 
-print("screenshot salvato: full.png")
+with open("days.txt", "w") as f:
+    f.write(str(len(labels)))
+print("giorni salvati:", len(labels))
