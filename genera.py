@@ -125,6 +125,17 @@ def stamp_text(arg=""):
     return datetime.now().strftime("%H:%M")
 
 
+def takeoff_alt(arg=""):
+    """Quota del decollo in metri: dall'argomento, oppure dal file quota.txt (scritto da cattura.py)."""
+    raw = arg
+    if not raw and os.path.exists("quota.txt"):
+        raw = open("quota.txt").read().strip()
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
 def day_text(raw):
     """'sab 28º' -> 'Sab 28'"""
     if not raw:
@@ -133,7 +144,7 @@ def day_text(raw):
     return raw[:1].upper() + raw[1:]
 
 
-def build(src_path, out_path, day="", stamp=""):
+def build(src_path, out_path, day="", stamp="", quota=""):
     im = Image.open(src_path).convert("RGB")
     g = ImageOps.grayscale(im)
 
@@ -188,6 +199,17 @@ def build(src_path, out_path, day="", stamp=""):
     rain_y = TOP_MARGIN + LABEL_H + seg1_h + (RAIN_ROW - LABEL_STRIP[0]) * scale
     d.text((AXIS_W // 2, round(rain_y)), "mm", fill=0, font=font(14), anchor="mm")
 
+    # riga sottile (1 px) alla quota del decollo, a tutta larghezza; non compare se cade fuori dal grafico mostrato
+    takeoff = takeoff_alt(quota)
+    if takeoff is not None:
+        ys = y0 - takeoff * ppm
+        if top_y <= ys <= seg1_bottom:
+            ty = round(cy(ys))
+            d.line([(AXIS_W, ty), (KW - 1, ty)], fill=0, width=1)
+            print(f"riga decollo a {takeoff:.0f} m (y={ty})")
+        else:
+            print(f"decollo a {takeoff:.0f} m: fuori dalla parte mostrata, riga non disegnata")
+
     # riga e valori della cima delle termiche
     cw = COL_W * scale
     for i, t in enumerate(tops):
@@ -229,4 +251,5 @@ def build(src_path, out_path, day="", stamp=""):
 
 if __name__ == "__main__":
     build(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "",
-          sys.argv[4] if len(sys.argv) > 4 else "")
+          sys.argv[4] if len(sys.argv) > 4 else "",
+          sys.argv[5] if len(sys.argv) > 5 else "")
