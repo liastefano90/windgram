@@ -19,30 +19,47 @@ def read_label(page):
 
 
 def quota_punto():
-    """Quota (m) del punto scelto nell'URL, da servizi gratuiti di elevazione (modelli digitali del terreno).
+    """Quota (m) del punto scelto nell'URL.
 
-    Prova piu' fonti, le stampa tutte (cosi' si possono confrontare nei messaggi dell'esecuzione) e usa la
-    prima che risponde, in ordine di precisione: EU-DEM 25 m, poi Copernicus 90 m.
-    Se nessuna risponde restituisce None e il windgram viene generato senza la riga del decollo.
+    Ordine: 1) file quota_manuale.txt (se esiste, e' la quota verificata dall'utente e vince su tutto);
+            2) EU-DEM 25 m (OpenTopoData);  3) Copernicus 90 m (Open-Meteo).
+    Per EU-DEM legge anche 4 punti a circa 20 m di distanza e stampa la differenza: se e' grande, la quota
+    del punto e' poco affidabile (pendio ripido o cresta). Le fonti vengono stampate tutte, per confrontarle.
+    Se nulla e' disponibile restituisce None e il windgram viene generato senza la riga del decollo.
     """
     import json
+    import os
     import urllib.request
+
+    if os.path.exists("quota_manuale.txt"):
+        try:
+            v = round(float(open("quota_manuale.txt").read().strip().replace(",", ".")))
+            print(f"quota da quota_manuale.txt: {v} m (verificata dall'utente)")
+            return v
+        except ValueError:
+            print("quota_manuale.txt presente ma non valido: lo ignoro")
+
     m = re.search(r"#/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)", URL)
     if not m:
         return None
-    lat, lon = m.group(1), m.group(2)
+    lat, lon = float(m.group(1)), float(m.group(2))
+    d = 0.00018                                    # circa 20 m in latitudine
+    dl = d / max(0.2, abs(__import__("math").cos(__import__("math").radians(lat))))
 
     def eudem25():
-        with urllib.request.urlopen(f"https://api.opentopodata.org/v1/eudem25m?locations={lat},{lon}", timeout=20) as r:
-            return float(json.load(r)["results"][0]["elevation"])
+        pts = [(lat, lon), (lat + d, lon), (lat - d, lon), (lat, lon + dl), (lat, lon - dl)]
+        loc = "|".join(f"{a},{b}" for a, b in pts)
+        with urllib.request.urlopen(f"https://api.opentopodata.org/v1/eudem25m?locations={loc}", timeout=25) as r:
+            vals = [float(x["elevation"]) for x in json.load(r)["results"]]
+        print(f"  EU-DEM, punto + 4 vicini (~20 m): {[round(v) for v in vals]}, differenza max {round(max(vals) - min(vals))} m")
+        return vals[0]
 
     def copernicus90():
         with urllib.request.urlopen(f"https://api.open-meteo.com/v1/elevation?latitude={lat}&longitude={lon}", timeout=20) as r:
             return float(json.load(r)["elevation"][0])
 
-    fonti = [("EU-DEM 25 m", eudem25), ("Copernicus 90 m", copernicus90)]
     scelta = None
-    for nome, f in fonti:
+    for nome, f in [("EU-DEM 25 m", eudem25), ("Copernicus 90 m", copernicus90)]:
         try:
             v = round(f())
             print(f"quota da {nome}: {v} m")
