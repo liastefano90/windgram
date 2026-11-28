@@ -19,9 +19,11 @@ def read_label(page):
 
 
 def quota_punto():
-    """Quota (m) del punto scelto nell'URL, da un servizio gratuito di elevazione (modello digitale del terreno).
+    """Quota (m) del punto scelto nell'URL, da servizi gratuiti di elevazione (modelli digitali del terreno).
 
-    Se il servizio non risponde restituisce None e il windgram viene generato senza la riga del decollo.
+    Prova piu' fonti, le stampa tutte (cosi' si possono confrontare nei messaggi dell'esecuzione) e usa la
+    prima che risponde, in ordine di precisione: EU-DEM 25 m, poi Copernicus 90 m.
+    Se nessuna risponde restituisce None e il windgram viene generato senza la riga del decollo.
     """
     import json
     import urllib.request
@@ -29,13 +31,26 @@ def quota_punto():
     if not m:
         return None
     lat, lon = m.group(1), m.group(2)
-    api = f"https://api.open-meteo.com/v1/elevation?latitude={lat}&longitude={lon}"
-    try:
-        with urllib.request.urlopen(api, timeout=20) as r:
-            return round(float(json.load(r)["elevation"][0]))
-    except Exception as e:
-        print("quota non disponibile:", e)
-        return None
+
+    def eudem25():
+        with urllib.request.urlopen(f"https://api.opentopodata.org/v1/eudem25m?locations={lat},{lon}", timeout=20) as r:
+            return float(json.load(r)["results"][0]["elevation"])
+
+    def copernicus90():
+        with urllib.request.urlopen(f"https://api.open-meteo.com/v1/elevation?latitude={lat}&longitude={lon}", timeout=20) as r:
+            return float(json.load(r)["elevation"][0])
+
+    fonti = [("EU-DEM 25 m", eudem25), ("Copernicus 90 m", copernicus90)]
+    scelta = None
+    for nome, f in fonti:
+        try:
+            v = round(f())
+            print(f"quota da {nome}: {v} m")
+            if scelta is None:
+                scelta = v
+        except Exception as e:
+            print(f"quota da {nome}: non disponibile ({e})")
+    return scelta
 
 
 with sync_playwright() as p:
