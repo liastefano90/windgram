@@ -1,8 +1,9 @@
 """Apre il punto su Meteo-Parapente e salva uno screenshot 1920x1080 per ogni giorno disponibile.
 
-Produce: full_0.png ... full_N.png (giorno 0 = oggi), label_0.txt ... (es. 'sab 28º') e days.txt (quanti giorni).
+Produce: full_0.png ... full_N.png (giorno 0 = oggi), label_0.txt ... (es. 'sab 28º'), days.txt (quanti giorni) e ora.txt (ora della cattura).
 """
 import re
+from datetime import datetime
 
 from playwright.sync_api import sync_playwright
 
@@ -31,6 +32,16 @@ with sync_playwright() as p:
     # il windgram e' pronto quando compare la riga delle raffiche al suolo
     page.wait_for_selector("text=Raffiche al suolo", timeout=60000)
     page.wait_for_timeout(6000)
+
+    # ora (italiana) alla quale sono stati letti i dati: finisce nell'etichetta del windgram
+    try:
+        from zoneinfo import ZoneInfo
+        ora = datetime.now(ZoneInfo("Europe/Rome")).strftime("%H:%M")
+    except Exception:
+        ora = datetime.now().strftime("%H:%M")
+    with open("ora.txt", "w") as f:
+        f.write(ora)
+    print("ora cattura:", ora)
 
     labels = []
     for n in range(MAX_DAYS):
