@@ -18,17 +18,42 @@ def read_label(page):
     return m.group(1) if m else ""
 
 
+def utm32(lat_deg, lon_deg):
+    """Latitudine/longitudine (WGS84) -> coordinate UTM fuso 32N (EPSG:32632), in metri."""
+    import math
+    a = 6378137.0
+    f = 1 / 298.257223563
+    k0 = 0.9996
+    lat, lon, lon0 = math.radians(lat_deg), math.radians(lon_deg), math.radians(9)
+    e2 = f * (2 - f)
+    ep2 = e2 / (1 - e2)
+    N = a / math.sqrt(1 - e2 * math.sin(lat) ** 2)
+    T = math.tan(lat) ** 2
+    C = ep2 * math.cos(lat) ** 2
+    A = math.cos(lat) * (lon - lon0)
+    M = a * ((1 - e2 / 4 - 3 * e2 ** 2 / 64 - 5 * e2 ** 3 / 256) * lat
+             - (3 * e2 / 8 + 3 * e2 ** 2 / 32 + 45 * e2 ** 3 / 1024) * math.sin(2 * lat)
+             + (15 * e2 ** 2 / 256 + 45 * e2 ** 3 / 1024) * math.sin(4 * lat)
+             - (35 * e2 ** 3 / 3072) * math.sin(6 * lat))
+    x = k0 * N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * A ** 5 / 120) + 500000
+    y = k0 * (M + N * math.tan(lat) * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * A ** 4 / 24
+                                       + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * A ** 6 / 720))
+    return x, y
+
+
 def quota_punto():
     """Quota (m) del punto scelto nell'URL.
 
-    Ordine: 1) file quota_manuale.txt (se esiste, e' la quota verificata dall'utente e vince su tutto);
-            2) EU-DEM 25 m (OpenTopoData);  3) Copernicus 90 m (Open-Meteo).
-    Per EU-DEM legge anche 4 punti a circa 20 m di distanza e stampa la differenza: se e' grande, la quota
-    del punto e' poco affidabile (pendio ripido o cresta). Le fonti vengono stampate tutte, per confrontarle.
+    Ordine: 1) quota_manuale.txt (se esiste: quota verificata dall'utente, vince su tutto);
+            2) Regione Lombardia, modello del terreno a 5 m (DTM5) - solo dentro la Lombardia;
+            3) EU-DEM 25 m (OpenTopoData);   4) Copernicus 90 m (Open-Meteo).
+    Tutte le fonti vengono stampate (per confrontarle nei messaggi dell'esecuzione); vale la prima che risponde.
     Se nulla e' disponibile restituisce None e il windgram viene generato senza la riga del decollo.
     """
     import json
+    import math
     import os
+    import urllib.parse
     import urllib.request
 
     if os.path.exists("quota_manuale.txt"):
@@ -43,8 +68,25 @@ def quota_punto():
     if not m:
         return None
     lat, lon = float(m.group(1)), float(m.group(2))
+
+    def lombardia5():
+        x, y = utm32(lat, lon)
+        # il servizio copre solo la Lombardia (estensione in UTM 32N)
+        if not (460001 <= x <= 692666 and 4944901 <= y <= 5166901):
+            raise ValueError("punto fuori dall'estensione del servizio")
+        geom = json.dumps({"x": round(x, 2), "y": round(y, 2), "spatialReference": {"wkid": 32632}})
+        q = urllib.parse.urlencode({"geometry": geom, "geometryType": "esriGeometryPoint",
+                                    "returnGeometry": "false", "returnCatalogItems": "false", "f": "json"})
+        url = "https://www.cartografia.servizirl.it/arcgis2/rest/services/BaseMap/DTM5_RL_img/ImageServer/identify?" + q
+        with urllib.request.urlopen(url, timeout=25) as r:
+            data = json.load(r)
+        val = data.get("value")
+        if val in (None, "", "NoData"):
+            raise ValueError(f"nessun valore nel servizio ({str(data)[:120]})")
+        return float(val)
+
     d = 0.00018                                    # circa 20 m in latitudine
-    dl = d / max(0.2, abs(__import__("math").cos(__import__("math").radians(lat))))
+    dl = d / max(0.2, abs(math.cos(math.radians(lat))))
 
     def eudem25():
         pts = [(lat, lon), (lat + d, lon), (lat - d, lon), (lat, lon + dl), (lat, lon - dl)]
@@ -59,7 +101,7 @@ def quota_punto():
             return float(json.load(r)["elevation"][0])
 
     scelta = None
-    for nome, f in [("EU-DEM 25 m", eudem25), ("Copernicus 90 m", copernicus90)]:
+    for nome, f in [("Lombardia DTM 5 m", lombardia5), ("EU-DEM 25 m", eudem25), ("Copernicus 90 m", copernicus90)]:
         try:
             v = round(f())
             print(f"quota da {nome}: {v} m")
