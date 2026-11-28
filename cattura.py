@@ -1,6 +1,6 @@
 """Apre il punto su Meteo-Parapente e salva uno screenshot 1920x1080 per ogni giorno disponibile.
 
-Produce: full_0.png ... full_N.png (giorno 0 = oggi), label_0.txt ... (es. 'sab 28º'), days.txt (quanti giorni) e ora.txt (ora della cattura).
+Produce: full_0.png ... full_N.png (giorno 0 = oggi), label_0.txt ... (es. 'sab 28º'), days.txt (quanti giorni), ora.txt (ora della cattura) e quota.txt (quota del punto, se disponibile).
 """
 import re
 from datetime import datetime
@@ -16,6 +16,26 @@ LABEL_RE = re.compile(r"\b([a-zà]{3} \d{1,2}º) - \d{1,2}:\d{2}")
 def read_label(page):
     m = LABEL_RE.search(page.inner_text("body"))
     return m.group(1) if m else ""
+
+
+def quota_punto():
+    """Quota (m) del punto scelto nell'URL, da un servizio gratuito di elevazione (modello digitale del terreno).
+
+    Se il servizio non risponde restituisce None e il windgram viene generato senza la riga del decollo.
+    """
+    import json
+    import urllib.request
+    m = re.search(r"#/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)", URL)
+    if not m:
+        return None
+    lat, lon = m.group(1), m.group(2)
+    api = f"https://api.open-meteo.com/v1/elevation?latitude={lat}&longitude={lon}"
+    try:
+        with urllib.request.urlopen(api, timeout=20) as r:
+            return round(float(json.load(r)["elevation"][0]))
+    except Exception as e:
+        print("quota non disponibile:", e)
+        return None
 
 
 with sync_playwright() as p:
@@ -42,6 +62,12 @@ with sync_playwright() as p:
     with open("ora.txt", "w") as f:
         f.write(ora)
     print("ora cattura:", ora)
+
+    quota = quota_punto()
+    if quota is not None:
+        with open("quota.txt", "w") as f:
+            f.write(str(quota))
+    print("quota decollo (m):", quota)
 
     labels = []
     for n in range(MAX_DAYS):
