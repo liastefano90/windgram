@@ -1,7 +1,10 @@
 """Dallo screenshot 1920x1080 di Meteo-Parapente al PNG 600x800 per il Kindle 4."""
 import colorsys
+import math
+import os
 import statistics
 import sys
+from datetime import datetime
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 
@@ -89,6 +92,39 @@ def font(size):
     return ImageFont.load_default()
 
 
+def refresh_icon(size):
+    """Simbolo 'aggiorna': due frecce che formano un cerchio. Restituisce un'immagine L (nero su bianco)."""
+    k = 8                                   # disegno ingrandito, poi ridotto (bordi morbidi)
+    S = size * k
+    im = Image.new("L", (S, S), 255)
+    d = ImageDraw.Draw(im)
+    c = S / 2
+    w = round(S * 0.13)                     # spessore dell'arco
+    r = S * 0.34                            # raggio (al centro dello spessore)
+    box = [c - r, c - r, c + r, c + r]
+    for start in (200, 20):                 # due archi di 130 gradi, uno opposto all'altro
+        end = start + 130
+        d.arc(box, start, end, fill=0, width=w)
+        a = math.radians(end)               # punta in fondo all'arco (verso orario)
+        px, py = c + r * math.cos(a), c + r * math.sin(a)
+        tx, ty = -math.sin(a), math.cos(a)  # direzione di marcia
+        nx, ny = math.cos(a), math.sin(a)   # direzione radiale
+        hw, hl = S * 0.17, S * 0.24
+        d.polygon([(px + tx * hl, py + ty * hl),
+                   (px + nx * hw, py + ny * hw),
+                   (px - nx * hw, py - ny * hw)], fill=0)
+    return im.resize((size, size), Image.LANCZOS)
+
+
+def stamp_text(arg=""):
+    """Ora dell'aggiornamento: dall'argomento, dal file ora.txt (scritto da cattura.py) o dall'orologio."""
+    if arg:
+        return arg
+    if os.path.exists("ora.txt"):
+        return open("ora.txt").read().strip()
+    return datetime.now().strftime("%H:%M")
+
+
 def day_text(raw):
     """'sab 28º' -> 'Sab 28'"""
     if not raw:
@@ -97,7 +133,7 @@ def day_text(raw):
     return raw[:1].upper() + raw[1:]
 
 
-def build(src_path, out_path, day=""):
+def build(src_path, out_path, day="", stamp=""):
     im = Image.open(src_path).convert("RGB")
     g = ImageOps.grayscale(im)
 
@@ -169,12 +205,22 @@ def build(src_path, out_path, day=""):
         d.text((round(AXIS_W + i * cw + cw / 2), row_y), label, fill=0, font=font(size), anchor="mm")
 
     # etichetta in alto a destra, su fondo bianco, sotto la fascia della barra di stato
+    # in alto a sinistra: simbolo "aggiorna" + ora dell'aggiornamento, poi "Monte Orsa, Sab 28"
     text = PLACE + (", " + day_text(day) if day_text(day) else "")
     lf = font(22)
+    tf = font(18)
+    when = stamp_text(stamp)
     cy_label = TOP_MARGIN + LABEL_BOX_H // 2
-    l, t, r, b = d.textbbox((KW - 8, cy_label), text, font=lf, anchor="rm")
-    d.rectangle([l - 6, TOP_MARGIN, KW, TOP_MARGIN + LABEL_BOX_H - 1], fill=255)   # solo quanto serve al testo
-    d.text((KW - 8, cy_label), text, fill=0, font=lf, anchor="rm")
+    ICON = 22
+    PAD = 51                                      # margine dal bordo sinistro
+    tl, tt, tr, tb = d.textbbox((0, 0), when, font=tf, anchor="lm")
+    time_x = PAD + ICON + 4                       # ora, a destra del simbolo
+    place_x = time_x + (tr - tl) + 16             # testo, a destra dell'ora
+    l, t, r, b = d.textbbox((place_x, cy_label), text, font=lf, anchor="lm")
+    d.rectangle([PAD - 6, TOP_MARGIN, r + 8, TOP_MARGIN + LABEL_BOX_H - 1], fill=255)   # solo quanto serve
+    canvas.paste(refresh_icon(ICON), (PAD, cy_label - ICON // 2))
+    d.text((time_x, cy_label), when, fill=0, font=tf, anchor="lm")
+    d.text((place_x, cy_label), text, fill=0, font=lf, anchor="lm")
 
     canvas.save(out_path)
     print("salvato", out_path, canvas.size, "| ingrandimento", round(scale, 3))
@@ -182,4 +228,5 @@ def build(src_path, out_path, day=""):
 
 
 if __name__ == "__main__":
-    build(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "")
+    build(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "",
+          sys.argv[4] if len(sys.argv) > 4 else "")
