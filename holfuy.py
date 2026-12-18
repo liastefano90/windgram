@@ -122,7 +122,7 @@ def cattura(debug):
             raise SystemExit("poche colonne")
         half = (len(dati) + 1) // 2
         x0 = g["pannello"]
-        x1 = g["info"]["l"] if g.get("info") else x0 + TOP_W_CSS
+        x1 = g["info"]["l"] - 12 if g.get("info") else x0 + TOP_W_CSS - 12
         y0, y1 = tit["t"] - 3, med["t"] - 2
         page.evaluate(JS_HIDE_RIGHT, [x1, y0, y1])
         if debug:
