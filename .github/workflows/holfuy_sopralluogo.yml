@@ -1,0 +1,59 @@
+name: holfuy-sopralluogo
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  foto:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Installa Playwright e Chromium
+        run: |
+          pip install playwright==1.49.1
+          python -m playwright install --with-deps chromium
+
+      - name: Fotografa la pagina Holfuy
+        run: |
+          mkdir -p debug_holfuy
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+
+          URL = "https://holfuy.com/it/weather/1809"
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              for w in (722, 800, 1920):
+                  ctx = browser.new_context(viewport={"width": w, "height": 1200},
+                                            locale="it-IT", timezone_id="Europe/Rome")
+                  page = ctx.new_page()
+                  try:
+                      page.goto(URL, wait_until="load", timeout=60000)
+                      page.wait_for_timeout(10000)
+                      page.screenshot(path=f"debug_holfuy/pagina_{w}.png", full_page=True)
+                      with open(f"debug_holfuy/testo_{w}.txt", "w") as f:
+                          f.write(page.inner_text("body")[:4000])
+                      print(w, "ok")
+                  except Exception as e:
+                      print(w, "errore:", e)
+                      with open(f"debug_holfuy/errore_{w}.txt", "w") as f:
+                          f.write(str(e))
+                  ctx.close()
+              browser.close()
+          PY
+
+      - name: Salva i risultati nel repository
+        run: |
+          git config user.name "windgram-bot"
+          git config user.email "windgram-bot@users.noreply.github.com"
+          git add debug_holfuy
+          git commit -m "sopralluogo holfuy" || echo "niente da salvare"
+          git push
