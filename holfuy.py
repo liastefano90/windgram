@@ -69,7 +69,7 @@ JS_RECTS = """
         let e = w.currentNode.parentElement, best = e;
         while (e.parentElement && e.parentElement !== document.body) {
           const b = R(e.parentElement);
-          if (b.r - b.l > 200) break;
+          if (b.r - b.l > 200 || b.b - b.t > 140) break;
           e = e.parentElement; best = e;
         }
         return R(best);
@@ -77,7 +77,7 @@ JS_RECTS = """
     }
     return null;
   };
-  const bxs = ['Vento ora', 'Temperatura', 'Vento tendenza', 'Vento avg', 'Vento giornaliero'].map(boxOf).filter(x => x);
+  const bxs = ['Vento ora', 'Vento tendenza', 'Vento avg', 'Vento giornaliero'].map(boxOf).filter(x => x);
   let caselle = null;
   if (bxs.length) {
     caselle = {l: Math.min(...bxs.map(b => b.l)), r: Math.max(...bxs.map(b => b.r)),
@@ -166,13 +166,14 @@ def cattura(debug):
         page.wait_for_timeout(6000)
         g = page.evaluate(JS_RECTS)
         print(json.dumps(g))
+        if debug:
+            with open("debug_holfuy/rects.json", "w") as f:
+                json.dump(g, f)
         if "errore" in g:
             raise SystemExit(g["errore"])
         tab, celle, tit, med, cas = g["tabella"], g["celle"], g["titolo"], g["medie"], g.get("caselle")
         if not tit or not med:
             raise SystemExit("titolo o riga 'Medie' non trovati")
-        if not cas:
-            raise SystemExit("caselle (Vento ora, ecc.) non trovate")
         lab, dati = celle[0], celle[1:][-NCOL:]
         if len(dati) < 2:
             raise SystemExit("poche colonne")
@@ -180,6 +181,11 @@ def cattura(debug):
         x0 = g["pannello"]
         x1 = g["info"]["l"] - 12 if g.get("info") else x0 + TOP_W_CSS - 12
         y0, y1 = tit["t"] - 3, med["t"] - 2
+        larg, alt = x1 - x0, y1 - y0
+        if (not cas or cas["r"] - cas["l"] > 420 or cas["r"] - cas["l"] < 250
+                or cas["b"] - cas["t"] > 160 or cas["b"] - cas["t"] < 80 or cas["l"] - x0 < 0.25 * larg):
+            print("ATTENZIONE: caselle non riconosciute bene, uso le proporzioni:", cas)
+            cas = {"l": x0 + 0.355 * larg, "r": x1, "t": y0 + 0.13 * alt, "b": y0 + 0.69 * alt}
         page.evaluate(JS_HIDE_RIGHT, [x1, y0, y1])
         if debug:
             page.screenshot(path="debug_holfuy/pagina_1920.png", full_page=False)
