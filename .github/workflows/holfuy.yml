@@ -2,6 +2,8 @@ name: holfuy
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "3,13,23,33,43,53 * * * *"
 
 permissions:
   contents: write
@@ -26,6 +28,7 @@ jobs:
         run: python holfuy.py debug
 
       - name: Salva le foto di controllo su main
+        if: github.event_name == 'workflow_dispatch'
         run: |
           git config user.name "windgram-bot"
           git config user.email "windgram-bot@users.noreply.github.com"
