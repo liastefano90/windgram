@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 from genera import font, refresh_icon
 
 URL = "https://holfuy.com/it/weather/1809"
-PLACE = "Holfuy, Crap Sogn Gion"
+PLACE = "Crap Sogn Gion"
 KW, KH = 600, 800
 TOP_MARGIN = 32        # fascia della barra di stato del Kindle
 PAD = 51               # margine sinistro dell'etichetta (come nei windgram)
@@ -62,7 +62,28 @@ JS_RECTS = """
       }
     }
   }
-  return {tabella: R(t), celle: cells, titolo: tit, medie: findText('Medie'), pannello: pannello, info: info};
+  const boxOf = s => {
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (w.nextNode()) {
+      if (w.currentNode.nodeValue.trim().startsWith(s)) {
+        let e = w.currentNode.parentElement, best = e;
+        while (e.parentElement && e.parentElement !== document.body) {
+          const b = R(e.parentElement);
+          if (b.r - b.l > 200) break;
+          e = e.parentElement; best = e;
+        }
+        return R(best);
+      }
+    }
+    return null;
+  };
+  const bxs = ['Vento ora', 'Temperatura', 'Vento tendenza', 'Vento avg', 'Vento giornaliero'].map(boxOf).filter(x => x);
+  let caselle = null;
+  if (bxs.length) {
+    caselle = {l: Math.min(...bxs.map(b => b.l)), r: Math.max(...bxs.map(b => b.r)),
+               t: Math.min(...bxs.map(b => b.t)), b: Math.max(...bxs.map(b => b.b))};
+  }
+  return {tabella: R(t), celle: cells, titolo: tit, medie: findText('Medie'), pannello: pannello, info: info, caselle: caselle};
 }
 """
 
@@ -90,10 +111,43 @@ def chiudi_cookie(page):
     print("banner cookie non trovato (forse già assente)")
 
 
-def scatta(page, l, t, r, b):
+def scatta(page, l, t, r, b, grigio=True):
     page.screenshot(path="/tmp/_c.png", clip={"x": l, "y": t, "width": r - l, "height": b - t})
-    im = Image.open("/tmp/_c.png").convert("L")
-    return ImageOps.autocontrast(im, cutoff=1)
+    im = Image.open("/tmp/_c.png").convert("RGB")
+    if not grigio:
+        return im
+    return ImageOps.autocontrast(im.convert("L"), cutoff=1)
+
+
+def rosa_bianca(im):
+    """Nella rosa dei venti le fette verdi diventano bianche; numero e freccia (verde chiaro) diventano neri."""
+    px = im.load()
+    w, h = im.size
+    for y in range(h):
+        for x in range(w):
+            r, g, b = px[x, y]
+            gr = g - max(r, b)
+            if gr >= 40:
+                px[x, y] = (0, 0, 0) if g > 170 else (255, 255, 255)
+            elif gr >= 12:
+                if g > 170:
+                    px[x, y] = (40, 40, 40)
+                else:
+                    t = (gr - 12) / 28.0
+                    px[x, y] = (round(r + (255 - r) * t), round(g + (255 - g) * t), round(b + (255 - b) * t))
+            elif r < 30 and b < 30 and 30 <= g < 100:
+                px[x, y] = (0, 0, 0)
+    return im
+
+
+def inizio_foto(blocco, w_max, start):
+    """Prima riga (dall'alto) in cui comincia la foto: sotto la barra bianca con il titolo."""
+    g = blocco.convert("L").crop((0, 0, w_max, blocco.height))
+    for y in range(max(start, 0), g.height):
+        riga = g.crop((0, y, g.width, y + 1))
+        if sum(riga.tobytes()) / g.width < 200:
+            return y
+    return max(start, 0)
 
 
 def cattura(debug):
@@ -114,9 +168,11 @@ def cattura(debug):
         print(json.dumps(g))
         if "errore" in g:
             raise SystemExit(g["errore"])
-        tab, celle, tit, med = g["tabella"], g["celle"], g["titolo"], g["medie"]
+        tab, celle, tit, med, cas = g["tabella"], g["celle"], g["titolo"], g["medie"], g.get("caselle")
         if not tit or not med:
             raise SystemExit("titolo o riga 'Medie' non trovati")
+        if not cas:
+            raise SystemExit("caselle (Vento ora, ecc.) non trovate")
         lab, dati = celle[0], celle[1:][-NCOL:]
         if len(dati) < 2:
             raise SystemExit("poche colonne")
@@ -127,7 +183,7 @@ def cattura(debug):
         page.evaluate(JS_HIDE_RIGHT, [x1, y0, y1])
         if debug:
             page.screenshot(path="debug_holfuy/pagina_1920.png", full_page=False)
-        top = scatta(page, x0, y0, x1, y1)
+        blocco = scatta(page, x0, y0, x1, y1, grigio=False)
         ya, yb = tab["t"] - 1, tab["b"] + 1
         A = scatta(page, lab["l"] - 1, ya, dati[half - 1]["r"] + 1, yb)
         lbl = scatta(page, lab["l"] - 1, ya, lab["r"], yb)
@@ -136,31 +192,70 @@ def cattura(debug):
         B.paste(lbl, (0, 0))
         B.paste(part, (lbl.width, 0))
         browser.close()
-    return top, A, B
+
+    # dal blocco in alto: rosa dei venti (a sinistra) e caselle (a destra)
+    bl = round((cas["l"] - x0) * DSF)
+    bt = round((cas["t"] - y0) * DSF)
+    br = round((cas["r"] - x0) * DSF)
+    bb = round((cas["b"] - y0) * DSF)
+    bl, bt = max(bl, 0), max(bt, 0)
+    br, bb = min(br, blocco.width), min(bb, blocco.height)
+    foto_top = inizio_foto(blocco, max(bl - 6, 10), round((tit["b"] - y0 + 1) * DSF))
+    rosa = blocco.crop((0, foto_top, max(bl - 3 * DSF, 10), blocco.height))
+    rosa = rosa_bianca(rosa)
+    rosa = ImageOps.autocontrast(rosa.convert("L"), cutoff=1)
+    caselle = ImageOps.autocontrast(blocco.crop((bl, bt, br, bb)).convert("L"), cutoff=1)
+    if debug:
+        rosa.save("debug_holfuy/rosa.png")
+        caselle.save("debug_holfuy/caselle.png")
+    return rosa, caselle, A, B
 
 
-def componi(top, A, B):
-    s = KW / max(top.width, A.width, B.width)
-    blocchi = [im.resize((round(im.width * s), round(im.height * s)), Image.LANCZOS) for im in (top, A, B)]
-    canvas = Image.new("L", (KW, KH), 255)
-    d = ImageDraw.Draw(canvas)
-    # etichetta: simbolo aggiorna + ora (Europe/Rome) + luogo
+def etichetta(d, canvas, x, y, h):
+    """Etichetta ben visibile: simbolo aggiorna + ora (Europe/Rome) + luogo, scritta in orizzontale (poi si ruota tutto)."""
     when = datetime.now(ZoneInfo("Europe/Rome")).strftime("%H:%M")
-    ICON, cy = 22, TOP_MARGIN + 14
-    canvas.paste(refresh_icon(ICON), (PAD, cy - ICON // 2))
-    tf, lf = font(18), font(22)
-    d.text((PAD + ICON + 6, cy), when, fill=0, font=tf, anchor="lm")
+    ic = refresh_icon(34)
+    cy = y + h // 2
+    canvas.paste(ic, (x, cy - 17))
+    tf = font(30)
+    d.text((x + 42, cy), when, fill=0, font=tf, anchor="lm")
     tw = d.textlength(when, font=tf)
-    d.text((PAD + ICON + 6 + tw + 14, cy), PLACE, fill=0, font=lf, anchor="lm")
-    y = TOP_MARGIN + 28 + 6
-    for i, im in enumerate(blocchi):
-        if y + im.height > KH:
-            print("attenzione: contenuto oltre il bordo inferiore")
-        canvas.paste(im, ((KW - im.width) // 2, y))
-        y += im.height + GAP
-        if i == 1:
-            d.line([(8, y - GAP // 2), (KW - 8, y - GAP // 2)], fill=0, width=1)
-    return canvas
+    d.text((x + 42 + tw + 16, cy), PLACE, fill=0, font=tf, anchor="lm")
+
+
+def componi(rosa, caselle, A, B):
+    """Tela in orizzontale 800x600 (come la si legge tenendo il Kindle di traverso), poi ruotata di 90 gradi:
+    il testo sul Kindle (600x800) si legge dal basso verso l'alto."""
+    W, H = KH, KW                      # 800 x 600
+    GAP = 6
+    TOPY = 4
+    CASY = 58                          # le caselle iniziano sotto l'etichetta
+    s_w = 750 / A.width
+    s_x = 772 / (rosa.width + caselle.width + 4)
+    s_h = (H - TOPY - 3 * GAP - 4) / (max(rosa.height, CASY + caselle.height) + A.height + B.height)
+    s = min(s_w, s_x, s_h)
+
+    def sc(im):
+        return im.resize((round(im.width * s), round(im.height * s)), Image.LANCZOS)
+
+    rosa, caselle, A, B = sc(rosa), sc(caselle), sc(A), sc(B)
+    casy = CASY
+    canvas = Image.new("L", (W, H), 255)
+    d = ImageDraw.Draw(canvas)
+    cx = 776 - caselle.width
+    canvas.paste(caselle, (cx, TOPY + casy))
+    canvas.paste(rosa, (cx - 4 - rosa.width, TOPY))
+    etichetta(d, canvas, cx + 6, TOPY, casy - 4)
+    y = TOPY + max(rosa.height, casy + caselle.height) + GAP
+    canvas.paste(A, ((W - A.width) // 2, y))
+    y += A.height + GAP
+    d.line([(8, y - GAP // 2), (W - 8, y - GAP // 2)], fill=0, width=1)
+    canvas.paste(B, ((W - B.width) // 2, y))
+    y += B.height
+    if y > H:
+        print("attenzione: contenuto oltre il bordo inferiore", y)
+    print("scala", round(s, 3), "altezza usata", y)
+    return canvas.rotate(90, expand=True)       # 600 x 800
 
 
 if __name__ == "__main__":
