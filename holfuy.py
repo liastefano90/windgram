@@ -36,7 +36,33 @@ JS_RECTS = """
     while (w.nextNode()) { if (w.currentNode.nodeValue.trim().startsWith(s)) return R(w.currentNode.parentElement); }
     return null;
   };
-  return {tabella: R(t), celle: cells, titolo: findText('Crap Sogn Gion'), medie: findText('Medie')};
+  const tit = findText('Crap Sogn Gion');
+  let pannello = tit ? tit.l - 20 : null;
+  if (tit) {
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (w.nextNode()) {
+      if (w.currentNode.nodeValue.trim().startsWith('Crap Sogn Gion')) {
+        let e = w.currentNode.parentElement;
+        while (e && e !== document.body) {
+          const b = R(e);
+          if (b.l < tit.l - 5) { pannello = b.l; break; }
+          e = e.parentElement;
+        }
+        break;
+      }
+    }
+  }
+  let info = null;
+  if (tit) {
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (w.nextNode()) {
+      if (w.currentNode.nodeValue.trim() === 'INFO') {
+        const b = R(w.currentNode.parentElement);
+        if (Math.abs(b.t - tit.t) < 20 && b.l > tit.l + 300) { info = b; break; }
+      }
+    }
+  }
+  return {tabella: R(t), celle: cells, titolo: tit, medie: findText('Medie'), pannello: pannello, info: info};
 }
 """
 
@@ -95,8 +121,8 @@ def cattura(debug):
         if len(dati) < 2:
             raise SystemExit("poche colonne")
         half = (len(dati) + 1) // 2
-        x0 = tab["l"] - 4
-        x1 = x0 + TOP_W_CSS
+        x0 = g["pannello"]
+        x1 = g["info"]["l"] if g.get("info") else x0 + TOP_W_CSS
         y0, y1 = tit["t"] - 3, med["t"] - 2
         page.evaluate(JS_HIDE_RIGHT, [x1, y0, y1])
         if debug:
