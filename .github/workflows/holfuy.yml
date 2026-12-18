@@ -1,0 +1,47 @@
+name: holfuy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  holfuy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Installa Playwright, Pillow e Chromium
+        run: |
+          pip install playwright==1.49.1 pillow==11.0.0
+          python -m playwright install --with-deps chromium
+
+      - name: Crea l'immagine Holfuy
+        run: python holfuy.py debug
+
+      - name: Salva le foto di controllo su main
+        run: |
+          git config user.name "windgram-bot"
+          git config user.email "windgram-bot@users.noreply.github.com"
+          cp holfuy.png debug_holfuy/holfuy_test.png
+          git add debug_holfuy
+          git commit -m "holfuy: foto di controllo" || echo "niente da salvare"
+          git push || echo "push su main non riuscito"
+
+      - name: Pubblica holfuy.png sul ramo holfuy
+        run: |
+          mkdir pub
+          cp holfuy.png pub/
+          cd pub
+          git init -q -b holfuy
+          git config user.name "windgram-bot"
+          git config user.email "windgram-bot@users.noreply.github.com"
+          git add holfuy.png
+          git commit -q -m "holfuy $(date -u +%H:%M)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" holfuy
