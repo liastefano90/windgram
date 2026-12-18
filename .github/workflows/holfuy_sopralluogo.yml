@@ -37,7 +37,15 @@ jobs:
                   page = ctx.new_page()
                   try:
                       page.goto(URL, wait_until="load", timeout=60000)
-                      page.wait_for_timeout(10000)
+                      page.wait_for_timeout(6000)
+                      for testo in ("Required only", "Solo necessari", "Accept all"):
+                          try:
+                              page.get_by_text(testo, exact=True).first.click(timeout=3000)
+                              print(w, "cookie chiusi con:", testo)
+                              break
+                          except Exception:
+                              pass
+                      page.wait_for_timeout(6000)
                       page.screenshot(path=f"debug_holfuy/pagina_{w}.png", full_page=True)
                       with open(f"debug_holfuy/testo_{w}.txt", "w") as f:
                           f.write(page.inner_text("body")[:4000])
