@@ -7,7 +7,8 @@ from datetime import datetime
 
 from playwright.sync_api import sync_playwright
 
-URL = "https://meteo-parapente.com/v5/#/45.887,8.9134,14"
+URL = "https://meteo-parapente.com/v5/#/46.8344,9.2157,17"   # decollo di Laax
+PLACE_NAME = "Laax"           # scritta nell'etichetta del windgram
 MAX_DAYS = 5                  # il sito ne offre 5 (oggi + 4); se ne cambia il numero basta alzare questo
 NEXT_DAY = (1601, 1051)       # doppia freccia 'giorno successivo' (viewport 1920x1080)
 LABEL_RE = re.compile(r"\b([a-zà]{3} \d{1,2}º) - \d{1,2}:\d{2}")
@@ -135,6 +136,8 @@ with sync_playwright() as p:
         ora = datetime.now().strftime("%H:%M")
     with open("ora.txt", "w") as f:
         f.write(ora)
+    with open("luogo.txt", "w") as f:
+        f.write(PLACE_NAME)
     print("ora cattura:", ora)
 
     quota = quota_punto()

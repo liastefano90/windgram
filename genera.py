@@ -20,7 +20,8 @@ AXIS_W = 50                   # larghezza striscia asse sul Kindle
 TOP_MARGIN = 32               # fascia libera per la barra di stato (misurata: arriva a 30 px)
 LABEL_H = 0                   # il grafico parte subito sotto la barra di stato
 LABEL_BOX_H = 28              # altezza del riquadro bianco dell'etichetta
-PLACE = "Monte Orsa"
+PLACE = "Laax"                # nome del decollo (se esiste il file luogo.txt, vale quello)
+SEG1_MAX = 620                # altezza massima (px sul Kindle) della parte di grafico sopra le righe delle ore
 KW, KH = 600, 800
 
 
@@ -37,20 +38,30 @@ def measure_axis(g):
             s = None
     if len(groups) < 5:
         raise RuntimeError(f"asse non riconosciuto: etichette trovate {groups}")
-    steps = [b - a for a, b in zip(groups, groups[1:])]
+    # scarta le scritte che non sono tacche dell'asse (es. "pioggia" sotto lo zero): passo diverso da quello tipico
+    def passi(gr):
+        return [b - a for a, b in zip(gr, gr[1:])]
+    tipico = statistics.median(passi(groups))
+    while len(groups) > 2 and abs(groups[-1] - groups[-2] - tipico) > 3:
+        groups = groups[:-1]
+    while len(groups) > 2 and abs(groups[1] - groups[0] - tipico) > 3:
+        groups = groups[1:]
+    steps = passi(groups)
+    if len(groups) < 5:
+        raise RuntimeError(f"asse non riconosciuto: etichette trovate {groups}")
     if max(steps) - min(steps) > 3:
         raise RuntimeError(f"passo dell'asse irregolare: {steps}")
     return groups[-1], statistics.mean(steps) / 500.0   # ultima etichetta = 0 m
 
 
 def measure_ground(im, y_zero, columns):
-    """y dove inizia il grigio del suolo (colore uniforme sopra lo zero)."""
+    """y dove inizia il grigio del suolo (colore uniforme sopra lo zero; piccola tolleranza per la compressione)."""
     starts = []
     for c in columns:
         x = FIRST_COL_X + COL_W * (c - FIRST_HOUR) + 4
         ref = im.getpixel((x, int(y_zero) - 8))
         y = int(y_zero) - 8
-        while y > 300 and im.getpixel((x, y)) == ref:
+        while y > 300 and all(abs(p - q) <= 10 for p, q in zip(im.getpixel((x, y)), ref)):
             y -= 1
         starts.append(y + 1)
     return statistics.median(starts)
@@ -136,6 +147,15 @@ def takeoff_alt(arg=""):
         return None
 
 
+def place_name():
+    """Nome del decollo: dal file luogo.txt (scritto da cattura.py), altrimenti il valore di PLACE."""
+    if os.path.exists("luogo.txt"):
+        name = open("luogo.txt").read().strip()
+        if name:
+            return name
+    return PLACE
+
+
 def day_text(raw):
     """'sab 28º' -> 'Sab 28'"""
     if not raw:
@@ -151,8 +171,11 @@ def build(src_path, out_path, day="", stamp="", quota=""):
     y0, ppm = measure_axis(g)
     plot_top = y0 - 4000 * ppm
     ground_y = measure_ground(im, y0, HOURS)
-    top_y = y0 - (y0 - plot_top) * FRACTION
     seg1_bottom = ground_y + GROUND_STRIP
+    # Il grafico parte dal suolo (sotto di esso non c'e' niente da vedere) e sale fin dove c'e' posto sul Kindle,
+    # al massimo fino alla cima della scala del sito.
+    scale_est = (KW - AXIS_W) / (COL_W * len(HOURS))
+    top_y = max(plot_top, seg1_bottom - SEG1_MAX / scale_est)
     lab_top, lab_bot = y0 + LABEL_STRIP[0], y0 + LABEL_STRIP[1]
 
     tops = [thermal_top(im, c, ground_y, plot_top) for c in HOURS]
@@ -228,7 +251,7 @@ def build(src_path, out_path, day="", stamp="", quota=""):
 
     # etichetta in alto a destra, su fondo bianco, sotto la fascia della barra di stato
     # in alto a sinistra: simbolo "aggiorna" + ora dell'aggiornamento, poi "Monte Orsa, Sab 28"
-    text = PLACE + (", " + day_text(day) if day_text(day) else "")
+    text = place_name() + (", " + day_text(day) if day_text(day) else "")
     lf = font(22)
     tf = font(18)
     when = stamp_text(stamp)
